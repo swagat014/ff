@@ -7,6 +7,7 @@ import {
   SETTINGS_KEY,
   createCloudEntry,
   deleteCloudEntry,
+  emptyMatchScore,
   fetchCloudEntries,
   fetchCloudSettings,
   loadEntries,
@@ -233,6 +234,50 @@ export default function App() {
     }
   }
 
+  async function handleResetAllPoints(matchCount = 5) {
+    const count = Math.min(12, Math.max(1, Math.trunc(Number(matchCount) || 5)));
+    const blankMatches = Object.fromEntries(
+      Array.from({ length: count }, (_, idx) => [`m${idx + 1}`, emptyMatchScore()]),
+    );
+    const currentList = entryState.entries;
+    const updates = currentList.map((entry) => {
+      const nextExtras = {
+        ...(entry.extras && typeof entry.extras === "object" ? entry.extras : {}),
+        __position: 0,
+        __matches: blankMatches,
+      };
+      return {
+        id: entry.id,
+        existingExtras: entry.extras ?? null,
+        changes: {
+          points: 0,
+          kills: 0,
+          booyahs: 0,
+          position: 0,
+          extras: nextExtras,
+        },
+      };
+    });
+
+    persistEntriesLocal((prev) =>
+      prev.map((entry) => {
+        const match = updates.find((u) => u.id === entry.id);
+        return match ? { ...entry, ...match.changes } : entry;
+      }),
+    );
+
+    const results = await Promise.all(
+      updates.map((item) => updateCloudEntry(item.id, item.changes, item.existingExtras)),
+    );
+    const failed = results.find((res) => !res.ok && res.error);
+    if (failed) {
+      setStorageError(`Reset locally, Supabase sync failed: ${failed.error}`);
+      return { ok: false, error: failed.error };
+    }
+    setStorageError("");
+    return { ok: true, error: "" };
+  }
+
   function openAdmin() {
     setView("admin");
     syncFromCloud();
@@ -271,6 +316,7 @@ export default function App() {
       onSaveSettings={persistSettings}
       onAddEntry={(entry) => handleRegister(entry, null)}
       onUpdateEntry={handleUpdateEntry}
+      onResetAllPoints={handleResetAllPoints}
       onDeleteEntry={handleDeleteEntry}
       onSyncNow={syncFromCloud}
       onExit={exitAdmin}

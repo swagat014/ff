@@ -47,6 +47,7 @@ import {
   getEntryGroup,
   getEntryMatches,
   getPlacementPoints,
+  sortedEntries,
   summarizeMatches,
 } from "./store";
 
@@ -69,6 +70,7 @@ export default function AdminPage({
   onSaveSettings,
   onAddEntry,
   onUpdateEntry,
+  onResetAllPoints,
   onDeleteEntry,
   onSyncNow,
   onExit,
@@ -168,6 +170,28 @@ export default function AdminPage({
     setDirtySettings(false);
     setPendingEntries({});
     setSaveBanner("");
+  }
+
+  async function resetAllSquadPoints(matchCount) {
+    if (saving || !entries.length || !onResetAllPoints) return;
+    if (
+      !window.confirm(
+        `Reset points, eliminations, booyahs, and positions to 0 for ALL ${entries.length} squads across all matches?`,
+      )
+    ) {
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await onResetAllPoints(matchCount);
+      if (res?.ok !== false) {
+        setPendingEntries({});
+        setSaveBanner("All squad points reset to 0 & synced.");
+        setTimeout(() => setSaveBanner(""), 3200);
+      }
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -322,6 +346,7 @@ export default function AdminPage({
                 onAddEntry={onAddEntry}
                 onStageEntry={stageEntryChanges}
                 onCommitEntry={commitSingleEntry}
+                onResetAllPoints={resetAllSquadPoints}
                 onDeleteEntry={onDeleteEntry}
                 saving={saving}
               />
@@ -365,6 +390,7 @@ function EntriesTab({
   onAddEntry,
   onStageEntry,
   onCommitEntry,
+  onResetAllPoints,
   onDeleteEntry,
   saving,
 }) {
@@ -455,15 +481,21 @@ function EntriesTab({
   }, [entries, query, statusFilter, groupFilter, groups, sortBy]);
 
   function exportCsv() {
+    const matchHeaders = [];
+    for (let i = 1; i <= matchCount; i += 1) {
+      matchHeaders.push(`M${i} Pos`, `M${i} Elim`, `M${i} Booyah`, `M${i} Pts`);
+    }
     const headers = [
+      "Rank",
       "Team Name",
       "Group",
       "Slot",
       "Payment Status",
-      "Booyah",
-      "Elimination",
-      "Position",
-      "Points",
+      ...matchHeaders,
+      "Total Booyah",
+      "Total Elimination",
+      "Latest Position",
+      "Total Points",
       "IGL Name",
       "IGL IGN",
       "IGL UID",
@@ -472,17 +504,28 @@ function EntriesTab({
       "Submitted At",
     ];
     const escape = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
-    const rows = entries.map((e) => {
+    const mergedEntries = entries.map((e) => ({ ...e, ...(pendingEntries[e.id] || {}) }));
+    const ranked = sortedEntries(mergedEntries);
+    const rows = ranked.map((e, idx) => {
       const grp = getEntryGroup(e, groups);
+      const matchesMap = getEntryMatches(e, matchCount);
+      const totals = summarizeMatches(matchesMap, matchCount);
+      const matchCols = [];
+      for (let i = 1; i <= matchCount; i += 1) {
+        const m = matchesMap[`m${i}`] || { position: 0, kills: 0, booyahs: 0, points: 0 };
+        matchCols.push(m.position ? formatPlacement(m.position) : "—", m.kills || 0, m.booyahs || 0, m.points || 0);
+      }
       return [
+        idx + 1,
         e.teamName,
         grp ? `Group ${grp}` : "",
         e.slotLabel || "",
         e.paymentStatus || "pending",
-        e.booyahs || 0,
-        e.kills || 0,
-        e.position || 0,
-        e.points || 0,
+        ...matchCols,
+        totals.booyahs,
+        totals.kills,
+        totals.position ? formatPlacement(totals.position) : "—",
+        totals.points,
         e.iglName || "",
         e.iglIgn || "",
         e.iglUid || "",
@@ -493,12 +536,12 @@ function EntriesTab({
         e.submittedAt || "",
       ];
     });
-    const csv = [headers.map(escape).join(","), ...rows.map((r) => r.map(escape).join(","))].join("\n");
+    const csv = "\uFEFF" + [headers.map(escape).join(","), ...rows.map((r) => r.map(escape).join(","))].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "wipeout-season2-squads.csv";
+    link.download = "wipeout-points-table.csv";
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -565,7 +608,7 @@ function EntriesTab({
             onClick={exportCsv}
             disabled={!entries.length}
           >
-            <Download size={14} /> CSV
+            <Download size={14} /> Download CSV
           </button>
         </div>
       </div>
@@ -581,6 +624,30 @@ function EntriesTab({
         </div>
 
         <div className="scoring-toolbar-right">
+          <button
+            type="button"
+            className="icon-chip-btn"
+            style={{ height: 38, padding: "0 14px" }}
+            onClick={exportCsv}
+            disabled={!entries.length}
+            title="Download all squad points and match breakdown as CSV"
+          >
+            <Download size={14} />
+            <span>Download Points CSV</span>
+          </button>
+
+          <button
+            type="button"
+            className="danger"
+            style={{ height: 38, padding: "0 14px" }}
+            onClick={() => onResetAllPoints(matchCount)}
+            disabled={!entries.length || saving}
+            title="Reset points, eliminations, booyahs, and positions to 0 for all squads"
+          >
+            <RotateCcw size={14} />
+            <span>Reset All Points</span>
+          </button>
+
           <button
             type="button"
             className={`icon-chip-btn ${expandAllDetails ? "is-active" : ""}`}
